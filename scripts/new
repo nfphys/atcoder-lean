@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+"""usage: scripts/new <contest> <problem> [--no-fetch]
+
+Submissions/<C>/<P>.lean をテンプレートから作り、サンプルを tests/<C>/<P>/ に保存する。
+"""
+
+import sys
+import urllib.error
+
+from common import (ROOT, UserError, contest_url, die, fetch, norm_contest,
+                    norm_problem, parse_samples, submission_path, task_screen_name,
+                    tests_dir)
+
+TEMPLATE = """\
+import Lib.IO
+
+namespace {ns}
+
+def solve (n : Nat) : Nat :=
+  n
+
+end {ns}
+
+open Lib.IO in
+def main : IO Unit := do
+  let sc ← Scanner.ofStdin
+  let (n, _) := sc.nat
+  IO.println ({ns}.solve n)
+"""
+
+
+def main() -> None:
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    if len(args) != 2:
+        die(__doc__.strip().splitlines()[0])
+    contest, problem = norm_contest(args[0]), norm_problem(args[1])
+    ns = f"{contest}.{problem}"
+
+    src = submission_path(contest, problem)
+    if src.exists():
+        print(f"skip: {src.relative_to(ROOT)} は既にあります")
+    else:
+        src.parent.mkdir(parents=True, exist_ok=True)
+        src.write_text(TEMPLATE.format(ns=ns))
+        print(f"created: {src.relative_to(ROOT)}")
+
+    tdir = tests_dir(contest, problem)
+    tdir.mkdir(parents=True, exist_ok=True)
+    if "--no-fetch" in sys.argv:
+        return
+    try:
+        tid = task_screen_name(contest, problem)
+        url = f"{contest_url(contest)}/tasks/{tid}"
+        samples = parse_samples(fetch(url))
+        if not samples:
+            raise UserError(f"{url} からサンプルを抽出できませんでした")
+    except (UserError, urllib.error.URLError) as e:
+        (tdir / "1.in").touch()
+        (tdir / "1.out").touch()
+        print(f"warn: サンプル取得に失敗: {e}\n      {tdir.relative_to(ROOT)}/ に手で貼ってください",
+              file=sys.stderr)
+        return
+    for i, (inp, out) in enumerate(samples, 1):
+        (tdir / f"{i}.in").write_text(inp)
+        (tdir / f"{i}.out").write_text(out)
+    print(f"samples: {len(samples)} 件 → {tdir.relative_to(ROOT)}/  ({url})")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except UserError as e:
+        die(str(e))

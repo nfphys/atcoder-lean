@@ -1,0 +1,65 @@
+#!/usr/bin/env python3
+"""コンテスト終了前の Submissions/<C>/・Proofs/<C>/ の push を拒否する。
+
+終了時刻が取得できない場合も安全側に倒して拒否する。
+意図的に回避する場合は `git push --no-verify`。
+"""
+
+import re
+import subprocess
+import sys
+from datetime import datetime
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from common import contest_url, fetch  # noqa: E402
+
+ZERO = "0" * 40
+
+
+def changed_files(local_sha: str, remote_sha: str) -> list[str]:
+    if remote_sha == ZERO:
+        cmd = ["git", "log", "--name-only", "--format=", local_sha, "--not", "--remotes"]
+    else:
+        cmd = ["git", "diff", "--name-only", remote_sha, local_sha]
+    return subprocess.run(cmd, capture_output=True, text=True, check=True).stdout.split()
+
+
+def contest_end(contest: str) -> datetime:
+    page = fetch(contest_url(contest))
+    times = re.findall(r"<time class='fixtime[^']*'>([^<]+)</time>", page)
+    if len(times) < 2:
+        raise ValueError("終了時刻が見つかりません")
+    return datetime.strptime(times[1].strip(), "%Y-%m-%d %H:%M:%S%z")
+
+
+def main() -> int:
+    contests: set[str] = set()
+    for line in sys.stdin:
+        _, local_sha, _, remote_sha = line.split()
+        if local_sha == ZERO:
+            continue
+        for f in changed_files(local_sha, remote_sha):
+            m = re.match(r"(Submissions|Proofs)/([^/]+)/", f)
+            if m:
+                contests.add(m.group(2))
+
+    blocked = []
+    for c in sorted(contests):
+        try:
+            end = contest_end(c)
+        except Exception as e:  # noqa: BLE001  取得失敗は拒否
+            blocked.append(f"{c}: 終了時刻を確認できません（{e}）")
+            continue
+        if datetime.now(end.tzinfo) < end:
+            blocked.append(f"{c}: コンテスト終了前です（終了 {end:%Y-%m-%d %H:%M %Z}）")
+
+    if blocked:
+        print("pre-push: push を拒否しました\n  " + "\n  ".join(blocked)
+              + "\n  （意図的なら git push --no-verify）", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

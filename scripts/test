@@ -1,0 +1,17 @@
+#!/usr/bin/env python3
+"""usage: scripts/test <contest> <problem> [--native]
+
+bundle → 素の lean でコンパイル確認 → tests/<C>/<P>/*.in を実行して *.out と比較。
+既定はインタプリタ（lean --run）。--native で C 経由のネイティブ実行と時間計測。
+"""
+
+import sys
+
+from common import UserError, die
+from runner import main
+
+if __name__ == "__main__":
+    try:
+        main()
+    except UserError as e:
+        die(str(e))
